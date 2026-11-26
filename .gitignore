@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+
+# Secrets (never commit)
+.env
+*credentials*.json
+*service-account*.json
+
+# Raw data: downloaded by scripts, not committed
+data/raw/*
+!data/raw/.gitkeep
+
+# Large rasters
+*.tif
+*.tiff
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
