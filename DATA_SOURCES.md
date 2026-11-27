@@ -20,8 +20,9 @@ Raw files are **not committed**. Scripts in `src/` download them.
 
 - **What**: percentage of the population below the poverty line, per kab/kota, annual (March Susenas).
 - **URL**: https://www.bps.go.id/id/statistics-table/2/NjIxIzI=/persentase-penduduk-miskin-p0-menurut-kabupaten-kota.html
-- **Years downloaded**: TODO
-- **Accessed on**: TODO
+- **Accessed via**: BPS Web API, `https://webapi.bps.go.id/v1/api/list/model/data/lang/ind/domain/0000/var/621/th/125/key/<YOUR_KEY>` (`th/125` = 2025). Requires a free API key.
+- **Years downloaded**: 2025
+- **Accessed on**: 26 November 2026
 - **Cite as**: Badan Pusat Statistik (BPS). *Persentase Penduduk Miskin (P0) Menurut Kabupaten/Kota*. Accessed [date].
 - **Notes**: P0 is a survey estimate; smaller regions have larger sampling error.
 
@@ -31,8 +32,9 @@ Raw files are **not committed**. Scripts in `src/` download them.
 - **URL**: https://www.geoboundaries.org (API: https://www.geoboundaries.org/api/current/gbOpen/IDN/ADM2/)
 - **Original source**: Badan Pusat Statistik (BPS), World Food Programme, OCHA ROAP, via HDX: https://data.humdata.org/dataset/indonesia-administrative-boundary-polygons-lines-and-places-levels-0-4b
 - **Boundary year represented**: 2020 (geoBoundaries ID `IDN-ADM2-22746128`)
-- **Unit count**: 519 (vs. 514 kab/kota in BPS 2025; extras to be identified)
-- **Accessed on**: TODO
+- **File used**: simplified geometry (`simplifiedGeometryGeoJSON` from the API)
+- **Unit count**: 519. Five are not kab/kota (lakes, reservoirs, a forest area) and are dropped, leaving 514.
+- **Accessed on**: 27 November 2026
 - **License**: Creative Commons Attribution 3.0 IGO (CC BY 3.0 IGO). Attribute geoBoundaries and the original sources (BPS, WFP, OCHA ROAP).
 - **Cite as**: Runfola, D. et al. (2020). geoBoundaries: A global database of political administrative boundaries. *PLoS ONE* 15(4): e0231866. https://doi.org/10.1371/journal.pone.0231866
 - **Notes**: some Indonesian boundary files include an extra polygon for Lake Toba (515 instead of 514).
