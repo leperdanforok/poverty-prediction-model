@@ -64,10 +64,16 @@ All features are computed in Google Earth Engine for each kab/kota, at 100 m res
 | | Bolmong | Kotamobagu | Gap |
 |---|---|---|---|
 | Plain average light | 0.12 | 1.87 | ~15× |
-| Light where people live (`light_pw`) | 1.71 | 7.01 | ~4× |
+| Light where people live (`light_pw`) | 1.70 | 7.01 | ~4× |
 | Poverty rate (P0) | 6.98% | 5.14% | |
 
 Most of the 15× gap was Bolmong's empty land, not its people. Weighting by population gives a far more believable comparison.
+
+**Data issues found and fixed.** The first feature build produced impossible values (negative population, `share_dark` above 100%) for 38 kab/kota, almost all coastal or island regions. Two causes:
+- **GHSL population marks sea pixels with a negative no-data value** instead of leaving them empty. Boundary shapes that include some sea were summing those negatives as if they were people. Fixed by clamping population at 0.
+- **VIIRS radiance can be slightly negative** in very dark places because of sensor noise (Mamberamo Tengah's total light came out at −62). This also made `share_dark`, which counts people in zero-light pixels, slightly undercount. Fixed by clamping radiance at 0.
+
+After the fix, every feature has zero negative values, `share_dark` stays within 0–1, and nothing is missing. The check is at the end of notebook 03.
 
 ## First look at the target
 
@@ -86,15 +92,15 @@ Most of the 15× gap was Bolmong's empty land, not its people. Weighting by popu
 | Feature | Correlation with P0 | Reading |
 |---|---|---|
 | `light_pw` | −0.47 | Brighter where people live → less poverty (strongest) |
-| `access_pw` | +0.42 | Further from a city → more poverty |
-| `light_pc` | −0.38 | Same direction as `light_pw`, weaker; likely diluted by non-residential light (mines, roads, industry) |
-| `share_dark` | +0.37 | More people living in the dark → more poverty |
+| `access_pw` | +0.41 | Further from a city → more poverty |
+| `share_dark` | +0.39 | More people living in the dark → more poverty |
+| `light_pc` | −0.39 | Same direction as `light_pw`, weaker; likely diluted by non-residential light (mines, roads, industry) |
 | `density` | −0.36 | More urban → less poverty |
-| `slope_pw` | +0.26 | Steeper terrain where people live → more poverty |
+| `slope_pw` | +0.31 | Steeper terrain where people live → more poverty |
 
 Every feature points in the expected direction, but each one alone is only a moderate signal.
 
-**The features overlap heavily.** `light_pw` and `share_dark` correlate at −0.87, and `density` and `access_pw` at −0.89: near-duplicates. The two pairs also overlap with each other (0.71–0.77), so underneath, four of the six features mostly measure one thing: **urban vs. remote**. `slope_pw` is the only feature carrying clearly different information (0.19–0.37 with the rest).
+**The features overlap heavily.** `light_pw` and `share_dark` correlate at −0.88, and `density` and `access_pw` at −0.90: near-duplicates. The two pairs also overlap with each other (0.71–0.80), so underneath, four of the six features mostly measure one thing: **urban vs. remote**. `slope_pw` overlaps least with the others (0.24–0.46), so it carries the most distinct information: terrain rather than urbanness.
 
 **Plan:** compare a **lean set** (one feature per cluster, plus slope) with the **full set**. If the lean set performs about as well, the duplicates add nothing.
 
