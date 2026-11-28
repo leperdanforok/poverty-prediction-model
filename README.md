@@ -14,10 +14,11 @@ This project asks: **how well can district-level poverty be estimated from data 
 
 ## Why I'm doing this
 I was once browsing Google Earth and noticed something striking: you could see clear lines of densely built-up areas, and differences in wealth were visible from satellite imagery alone. Since satellite data goes back many years, I started wondering whether predictive modelling could estimate poverty from satellite imagery. This project is my attempt to find out.
+
 ## Approach
 
 1. **Target**: percentage of the population below the poverty line (P0), BPS, 2025, all 514 kabupaten/kota, fetched through the BPS Web API.
-2. **Features**: non-survey sources only (satellite night-time lights, population, built-up area, terrain).
+2. **Features**: non-survey sources only (satellite night-time lights, a population grid, travel time to cities, terrain).
    Survey-derived indicators such as IPM or per-capita expenditure are deliberately **excluded**: they come from the same surveys as the target, so using them would be leakage in disguise.
 3. **Baselines**:
    - national mean
@@ -44,6 +45,30 @@ Notebook: `notebooks/02_boundaries.ipynb` → `data/clean/crosswalk_bps_geobound
 - Result: **514 / 514 matched, 0 unmatched** on either side. The crosswalk links each BPS code to its geoBoundaries `shapeID`, so everything downstream joins on the BPS code.
 - The boundary file's own province names are not used, since they predate the 2022 Papua province split. Provinces come from BPS.
 
+### Features: satellite and gridded data
+Notebook: `notebooks/03_features.ipynb` → `data/clean/features.csv`
+
+All features are computed in Google Earth Engine for each kab/kota, at 100 m resolution, sending regions in batches of 25.
+
+| Feature | Definition | Source |
+|---|---|---|
+| `light_pw` | Night-time light **where people live**: average radiance weighted by population | VIIRS 2024 × GHSL population 2020 |
+| `share_dark` | Share of the population living in pixels with zero light (the dataset's own noise cut-off, no arbitrary threshold) | VIIRS 2024 × GHSL 2020 |
+| `light_pc` | Total light ÷ population | VIIRS 2024, GHSL 2020 |
+| `density` | Population per km² | GHSL 2020 |
+| `access_pw` | Travel time to the nearest city for the average resident (minutes, population-weighted) | Malaria Atlas Project 2015 × GHSL 2020 |
+| `slope_pw` | Terrain slope where people live (degrees, population-weighted) | SRTM × GHSL 2020 |
+
+**Why population weighting.** A plain average of light over a region mostly measures how much of it is empty forest or farmland. Comparing Bolaang Mongondow (large, mostly rural) with Kota Kotamobagu (small, mostly built up):
+
+| | Bolmong | Kotamobagu | Gap |
+|---|---|---|---|
+| Plain average light | 0.12 | 1.87 | ~15× |
+| Light where people live (`light_pw`) | 1.71 | 7.01 | ~4× |
+| Poverty rate (P0) | 6.98% | 5.14% | |
+
+Most of the 15× gap was Bolmong's empty land, not its people. Weighting by population gives a far more believable comparison.
+
 ## First look at the target
 
 ![Poverty rate by kab/kota, 2025](outputs/figures/map_p0_2025_log.png)
@@ -53,6 +78,25 @@ Notebook: `notebooks/02_boundaries.ipynb` → `data/clean/crosswalk_bps_geobound
 - **The least poor are mostly kota** (plus places like Badung, Bali), which suggests an urban effect night-time lights should capture.
 - **Considered and rejected: "years since the kab/kota was created" as a feature.** Many of the poorest regions are newer Papua highland kabupaten, but newer kota such as Tomohon and Kotamobagu are among the least poor in Sulawesi Utara, so newness alone does not explain poverty. Remoteness looks like the bigger factor.
 - **Map colour scale:** a log scale, because a linear scale lets Papua's extreme values wash out differences elsewhere, and equal-count classes (quintiles) lump all of Papua into one colour.
+
+## Feature exploration
+
+**Correlation with poverty** (Spearman, which works on rankings so Papua's extreme values don't dominate):
+
+| Feature | Correlation with P0 | Reading |
+|---|---|---|
+| `light_pw` | −0.47 | Brighter where people live → less poverty (strongest) |
+| `access_pw` | +0.42 | Further from a city → more poverty |
+| `light_pc` | −0.38 | Same direction as `light_pw`, weaker; likely diluted by non-residential light (mines, roads, industry) |
+| `share_dark` | +0.37 | More people living in the dark → more poverty |
+| `density` | −0.36 | More urban → less poverty |
+| `slope_pw` | +0.26 | Steeper terrain where people live → more poverty |
+
+Every feature points in the expected direction, but each one alone is only a moderate signal.
+
+**The features overlap heavily.** `light_pw` and `share_dark` correlate at −0.87, and `density` and `access_pw` at −0.89: near-duplicates. The two pairs also overlap with each other (0.71–0.77), so underneath, four of the six features mostly measure one thing: **urban vs. remote**. `slope_pw` is the only feature carrying clearly different information (0.19–0.37 with the rest).
+
+**Plan:** compare a **lean set** (one feature per cluster, plus slope) with the **full set**. If the lean set performs about as well, the duplicates add nothing.
 
 ## Results
 
@@ -70,6 +114,10 @@ _To be added._
 - P0 at kab/kota level is itself a **survey estimate**. Smaller regions have smaller samples and noisier numbers, which puts a ceiling on how accurate any model can be.
 - About 514 observations is **small data**; complex models overfit easily.
 - A region where the model misses is a **limit of the model**, not a judgement on that region or its local government.
+- **GHSL population is modelled**, not counted: census totals are spread across detected buildings. A local check (Bolmong, Kotamobagu) suggests totals may be off by roughly 5–10%. This barely affects population-weighted features, but it does affect `light_pc` and `density`.
+- **Time mismatch:** night lights are from 2024, travel time from 2015 and population from 2020, while the target is March 2025.
+- **`light_pc` mixes household and non-residential light** (mining, industry, main roads), which can make a rural region look richer than it is.
+- Boundaries are the **simplified** geoBoundaries version, so very small islands and region edges are approximate.
 
 ## Repository structure
 
@@ -99,11 +147,14 @@ pip install -r requirements.txt
    ```
    BPS_API_KEY=your_key_here
    ```
-2. Run the notebooks in order: `01_bps_target.ipynb`, then `02_boundaries.ipynb`.
+2. Register a Google Earth Engine Cloud project for noncommercial use (the free Community tier is enough) and add its ID to `.env`:
+   ```
+   GEE_PROJECT=your-project-id
+   ```
+   The first run of `ee.Authenticate()` opens a browser to log in.
+3. Run the notebooks in order: `01_bps_target.ipynb`, `02_boundaries.ipynb`, `03_features.ipynb`. The Earth Engine steps in notebook 03 take roughly 15–30 minutes each.
 
 <!-- TODO: move the download steps into scripts in src/ -->
-
-Satellite features are computed with Google Earth Engine, which needs a Cloud project registered for noncommercial use. See `DATA_SOURCES.md`.
 
 ## Data sources
 
