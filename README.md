@@ -20,12 +20,14 @@ I was once browsing Google Earth and noticed something striking: you could see c
 1. **Target**: percentage of the population below the poverty line (P0), BPS, 2025, all 514 kabupaten/kota, fetched through the BPS Web API.
 2. **Features**: non-survey sources only (satellite night-time lights, a population grid, travel time to cities, terrain).
    Survey-derived indicators such as IPM or per-capita expenditure are deliberately **excluded**: they come from the same surveys as the target, so using them would be leakage in disguise.
-3. **Baselines**:
-   - national mean
-   - province mean (each kab/kota gets its province's average). This is the baseline to beat.
-4. **Models**: linear model first, then gradient boosting (LightGBM).
-5. **Validation**: leave-one-province-out cross-validation. Neighbouring regions look alike, so random train/test splits would overstate accuracy.
-6. **Error analysis**: where the model misses, and what those misses have in common.
+3. **Validation: leave-one-province-out.** Hide one whole province, train on the other 37, predict the hidden one, and repeat for all 38. The model never sees a single poverty number from the province it predicts, which mirrors the real use case: a place with no survey. Neighbouring kab/kota look alike, so a random train/test split would let the model peek at neighbours and overstate accuracy.
+4. **Baselines**:
+   - **national mean** of the 37 visible provinces
+   - **region mean**, the baseline to beat: each hidden province gets the average of the other provinces in its region (*kawasan*). Regions follow the first digit of the BPS province code: Sumatra (with Kepulauan Riau), Java, Bali–Nusa Tenggara, Kalimantan, Sulawesi, Maluku, Papua.
+   - A province's own average can't be a baseline here, because it is exactly the hidden data.
+5. **Geography as input**: region (one yes/no column per region) or coordinates (longitude and latitude of a point inside each kab/kota). Both are plain geography, not survey data.
+6. **Models**: Ridge regression (linear) and gradient boosting (scikit-learn's `HistGradientBoostingRegressor`), both trained on log P0.
+7. **Error analysis**: where the model misses, and what those misses have in common.
 
 ## Data preparation
 
@@ -102,18 +104,60 @@ Every feature points in the expected direction, but each one alone is only a mod
 
 **The features overlap heavily.** `light_pw` and `share_dark` correlate at −0.88, and `density` and `access_pw` at −0.90: near-duplicates. The two pairs also overlap with each other (0.71–0.80), so underneath, four of the six features mostly measure one thing: **urban vs. remote**. `slope_pw` overlaps least with the others (0.24–0.46), so it carries the most distinct information: terrain rather than urbanness.
 
-**Plan:** compare a **lean set** (one feature per cluster, plus slope) with the **full set**. If the lean set performs about as well, the duplicates add nothing.
+**Lean set vs. full set:** a **lean set** (one feature per cluster plus slope: `light_pw`, `access_pw`, `slope_pw`) scored the same as all six features (R² 0.46 vs. 0.46 with Ridge + region). The duplicates add nothing, so the lean set is used from here on.
 
 ## Results
 
-_To be added._
+Notebook: `notebooks/04_model.ipynb`. All scores are leave-one-province-out: every prediction is for a province the model never saw.
 
-| Model | MAE | RMSE | R² |
-|---|---|---|---|
-| National mean | | | |
-| Province mean | | | |
-| Linear model | | | |
-| LightGBM | | | |
+| Model | Inputs | MAE (points) | RMSE | R² |
+|---|---|---|---|---|
+| National mean | – | 5.04 | 7.03 | −0.03 |
+| Region mean | – | 4.21 | 5.82 | 0.29 |
+| Ridge | satellites only (lean) | 4.16 | 5.83 | 0.29 |
+| Ridge | lean + region | 3.51 | 5.06 | 0.46 |
+| Ridge | all 6 features + region | 3.52 | 5.07 | 0.46 |
+| Ridge | lean + coordinates | 3.83 | 5.37 | 0.40 |
+| Gradient boosting | lean + region | 3.46 | 4.81 | 0.52 |
+| **Gradient boosting** | **lean + coordinates** | **3.25** | **4.41** | **0.59** |
+| Gradient boosting | lean + region + coordinates | 3.43 | 4.72 | 0.54 |
+
+**MAE** = average miss in percentage points. **RMSE** = like MAE, but big misses count extra. **R²** = share of the differences between kab/kota the model explains (1 = perfect, 0 = no better than one flat guess).
+
+**What the results say:**
+- **Satellites alone rediscover geography.** With no idea where a province is, three satellite features match the region baseline exactly (R² 0.29).
+- **Satellites and geography know different things.** Together they reach R² 0.46 with Ridge. Geography sets a region's level; satellites sort the kab/kota within it.
+- **Fine-grained location helps a non-linear model.** Coordinates hurt Ridge (0.40), which can only learn a flat east–west or north–south tilt, but helped gradient boosting (0.59), which can learn patches of the map. Adding region on top of coordinates made it worse (0.54): with only 514 rows, the coarse region columns compete with the finer coordinates rather than adding to them.
+- **Best result:** in provinces it has never seen, gradient boosting with satellites and coordinates explains **about 60%** of the differences in poverty, against 29% for the regional average.
+- **The result is robust to settings.** Across six combinations of tree depth (2, 3, 4) and learning rate (0.05, 0.1), R² stayed between **0.56 and 0.62**. Shallower, slower models did slightly better, as expected with small data. The headline keeps the setting chosen before this check (depth 3, learning rate 0.05, R² 0.59) rather than the best of the six, to avoid picking the winner on the test itself.
+
+Every variant tried is listed above, not just the best. Picking the winner from many variants on the same test can flatter it slightly.
+
+## Error analysis
+
+**The biggest misses are not random.** Using Ridge + region:
+
+- **Much poorer than predicted** (actual 21–29%, predicted 6–11%): the four Sumba kabupaten and Sabu Raijua (NTT), southeast Maluku islands (Maluku Barat Daya, Kepulauan Aru, Maluku Tenggara Barat, Maluku Tenggara), and Supiori (Papua).
+- **Much less poor than predicted:** six Maluku Utara kabupaten, Bangli and Tabanan (Bali), Sarmi and Sorong Selatan (Papua).
+
+**Cause:** two regions lump together provinces with very different poverty: Bali (around 4%) with NTT (20–29%), and Maluku with the much less poor Maluku Utara. The model learns one adjustment per region, which lands too high for Bali and Maluku Utara and too low for NTT and Maluku. Under leave-one-province-out it can't learn that NTT is poorer than Bali, because NTT is exactly what's hidden.
+
+**Average miss by region (percentage points):**
+
+| Region | Ridge + region | Gradient boosting + coordinates |
+|---|---|---|
+| Kalimantan | 1.48 | 1.98 |
+| Java | 2.03 | 2.39 |
+| Sulawesi | 2.44 | 3.26 |
+| Sumatra | 3.24 | 2.74 |
+| Papua | 4.89 | 5.90 |
+| Bali–Nusa Tenggara | 8.04 | 6.05 |
+| Maluku | 11.69 | 4.54 |
+
+- **Across Kalimantan, Java and Sulawesi, predictions are typically within about 2–3 points.** Errors concentrate in Bali–Nusa Tenggara and Maluku.
+- **Coordinates fixed most of Maluku** (11.7 → 4.5) by separating Maluku Utara from Maluku, and **part of Bali–Nusa Tenggara** (8.0 → 6.1).
+- **It's a trade-off, not a free win:** four regions got slightly worse, including Papua. The overall score improved because the Maluku errors were so large.
+- **Sumba stays hard.** Its dry-land farming poverty isn't visible in night lights or location; rainfall and vegetation data are a possible next feature.
 
 ## Limitations
 
@@ -123,6 +167,8 @@ _To be added._
 - **GHSL population is modelled**, not counted: census totals are spread across detected buildings. A local check (Bolmong, Kotamobagu) suggests totals may be off by roughly 5–10%. This barely affects population-weighted features, but it does affect `light_pc` and `density`.
 - **Time mismatch:** night lights are from 2024, travel time from 2015 and population from 2020, while the target is March 2025.
 - **`light_pc` mixes household and non-residential light** (mining, industry, main roads), which can make a rural region look richer than it is.
+- **Several models were compared on the same test.** The best score may be slightly optimistic; all variants are reported.
+- **Gradient boosting is harder to interpret** than Ridge: it gives better predictions but no simple "each feature adds this much" story.
 - Boundaries are the **simplified** geoBoundaries version, so very small islands and region edges are approximate.
 
 ## Repository structure
@@ -158,7 +204,7 @@ pip install -r requirements.txt
    GEE_PROJECT=your-project-id
    ```
    The first run of `ee.Authenticate()` opens a browser to log in.
-3. Run the notebooks in order: `01_bps_target.ipynb`, `02_boundaries.ipynb`, `03_features.ipynb`. The Earth Engine steps in notebook 03 take roughly 15–30 minutes each.
+3. Run the notebooks in order: `01_bps_target.ipynb`, `02_boundaries.ipynb`, `03_features.ipynb`, `04_model.ipynb`. The Earth Engine steps in notebook 03 take roughly 15–30 minutes each.
 
 <!-- TODO: move the download steps into scripts in src/ -->
 
